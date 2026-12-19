@@ -1,0 +1,130 @@
+// Ported from w3c/trace-context test/test.py and test/tracecontext (see NOTICES.md).
+@test
+fn traceparent_versions_and_flags() -> Result[(), ()] {
+    let canonical = "00-12345678901234567890123456789012-1234567890123456-01"
+    for header in [
+        clone(canonical),
+        "\t 00-12345678901234567890123456789012-1234567890123456-01 \t",
+        "cc-12345678901234567890123456789012-1234567890123456-01",
+        "cc-12345678901234567890123456789012-1234567890123456-01-what-the-future-will-be-like",
+    ] {
+        let ctx = result.unwrap(trace.parse_traceparent(header))
+        assert(trace.format_traceparent(ctx, Level1) == canonical)
+    }
+    let ctx = result
+        .unwrap(trace.parse_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-ff"))
+    assert(telemetry.trace_id(ctx) == (0x4bf92f3577b34da6, 0xa3ce929d0e0e4736))
+    assert(telemetry.span_id(ctx).id == 0x00f067aa0ba902b7 && telemetry.flags(ctx) == 255)
+    assert(
+        trace.format_traceparent(ctx, Level1)
+            == "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    )
+    assert(
+        trace.format_traceparent(ctx, Level2)
+            == "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-03",
+    )
+    for flag in 0 .. 256u64 {
+        let x = result.unwrap(telemetry.context(0, 1, 1, int.narrow(flag)))
+        let y = result.unwrap(trace.parse_traceparent(trace.format_traceparent(x, Level2)))
+        assert(telemetry.flags(y) == int.narrow(flag & 3))
+    }
+    Ok(())
+}
+
+@test
+fn traceparent_invalid() -> Result[(), ()] {
+    for header in [
+        "",
+        "ff-12345678901234567890123456789012-1234567890123456-01",
+        ".0-12345678901234567890123456789012-1234567890123456-01",
+        "00-00000000000000000000000000000000-1234567890123456-01",
+        "00-12345678901234567890123456789012-0000000000000000-01",
+        "00-1234567890123456789012345678901.-1234567890123456-01",
+        "00-12345678901234567890123456789012-.234567890123456-01",
+        "00-12345678901234567890123456789012-1234567890123456-0.",
+        "00-12345678901234567890123456789012-1234567890123456-1",
+        "00-12345678901234567890123456789012-1234567890123456-001",
+        "00-12345678901234567890123456789012-1234567890123456-01-what-the-future-will-be-like",
+        "cc-12345678901234567890123456789012-1234567890123456-01.what-the-future-will-be-like",
+        "01-12345678901234567890123456789012-1234567890123456-01-\r\n",
+    ] {
+        assert(result.is_err(trace.parse_traceparent(header)))
+    }
+    // Every hex position must reject uppercase, and each separator must be a dash.
+    for i in 0 .. 55u64 {
+        let mut bytes_in: Bytes = b"00-12345678901234567890123456789012-1234567890123456-01"
+        bytes_in[i] = if bytes_in[i] == b'-' {
+            b':'
+        } else {
+            b'A'
+        }
+        assert(result
+            .is_err(trace.parse_traceparent(result.unwrap(string.from_utf8(take bytes_in)))))
+    }
+    Ok(())
+}
+
+@test
+fn tracestate_combined_header() -> Result[(), ()] {
+    let state = result.unwrap(trace.parse_tracestate("foo=1 \t , \t bar=2, \t baz=3", Level1))
+    assert(trace.format_tracestate(state) == "foo=1,bar=2,baz=3")
+    assert(trace.members(state)[1].key == "bar" && trace.members(state)[1].value == "2")
+    let spaced = result.unwrap(trace.parse_tracestate(", ,foo=  a b ,\t,bar=~ ,", Level2))
+    assert(trace.format_tracestate(spaced) == "foo=  a b,bar=~")
+    assert(trace.format_tracestate(result.unwrap(trace.parse_tracestate("", Level2))) == "")
+    for bad in [
+        "foobarbaz",
+        "foo=1,foo=2",
+        "=a",
+        "foo=",
+        "foo= ",
+        "foo =1",
+        "foo=a=b",
+        "FOO=x",
+        "@foo=x",
+        "a.b=x",
+        "a=é",
+        "a=x\ty",
+        "a=x\r\n",
+    ] {
+        assert(result.is_err(trace.parse_tracestate(bad, Level2)))
+    }
+    Ok(())
+}
+
+@test
+fn tracestate_key_profiles() -> Result[(), ()] {
+    for key in ["1special", "special@", "special@@vendor", "special@vendor@tenant", "foo@1"] {
+        let pair = "\(key)=abracadabra"
+        assert(result.is_err(trace.parse_tracestate(pair, Level1)))
+        assert(trace.format_tracestate(result.unwrap(trace.parse_tracestate(pair, Level2))) == pair)
+    }
+    assert(result.is_ok(trace.parse_tracestate("1_*/-@vendor=1", Level1)))
+    let mut tenant = string.new()
+    string.push_fill(mut tenant, 'x', 241)
+    assert(result.is_ok(trace.parse_tracestate("\(tenant)@abcdefghijklmn=1", Level1)))
+    assert(result.is_err(trace.parse_tracestate("\(tenant)x@a=1", Level1)))
+    assert(result.is_err(trace.parse_tracestate("a@abcdefghijklmno=1", Level1)))
+    Ok(())
+}
+
+@test
+fn tracestate_limits() -> Result[(), ()] {
+    let mut header = string.from("k=0")
+    for i in 1 .. 32u64 {
+        string.push(mut header, ",k\(i)=x")
+    }
+    assert(list.len(trace.members(result.unwrap(trace.parse_tracestate(header, Level1)))) == 32)
+    assert(result.is_err(trace.parse_tracestate("\(header),z=x", Level1)))
+    let mut full = string.new()
+    string.push_fill(mut full, 'x', 256)
+    assert(result.is_ok(trace.parse_tracestate("\(full)=x", Level2)))
+    assert(result.is_err(trace.parse_tracestate("\(full)x=x", Level2)))
+    assert(result.is_ok(trace.parse_tracestate("foo=\(full)", Level2)))
+    assert(result.is_err(trace.parse_tracestate("foo=\(full)x", Level2)))
+    let mut combined = string.from("foo=\(full),bar=")
+    string.push_fill(mut combined, 'x', 247)
+    assert(result.is_ok(trace.parse_tracestate(combined, Level2)))
+    assert(result.is_err(trace.parse_tracestate("\(combined)x", Level2)))
+    Ok(())
+}

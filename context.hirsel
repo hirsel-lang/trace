@@ -1,0 +1,222 @@
+//! W3C Trace Context. The two levels share traceparent wire version 00.
+pub type Profile: key = Level1 | Level2
+
+pub type HeaderError: key =
+    Length
+    | Separator
+    | Hex
+    | Version
+    | ZeroTraceId
+    | ZeroParentId
+    | TooManyMembers
+    | DuplicateKey
+    | InvalidKey
+    | InvalidValue
+
+fn nibble(c: u8) -> Result[u8, HeaderError] noalloc {
+    if c >= b'0' && c <= b'9' {
+        return Ok(c - b'0')
+    }
+    if c >= b'a' && c <= b'f' {
+        return Ok(c - b'a' + 10)
+    }
+    Error(Hex)
+}
+
+fn octet(b: Bytes, i: u64) -> Result[u8, HeaderError] noalloc {
+    let high = nibble(b[i])?
+    let low = nibble(b[i + 1])?
+    Ok(high * 16 + low)
+}
+
+/// Read the known prefix of a future version, ignoring opaque extensions.
+/// Keep all incoming flags so the caller can inspect the received context.
+pub fn parse_traceparent(header: String) -> Result[telemetry.Context, HeaderError] noalloc {
+    let raw = string.as_bytes(header)
+    let mut start: u64 = 0
+    let mut end = list.len(raw)
+    while start < end && ows(raw[start]) {
+        start += 1
+    }
+    while end > start && ows(raw[end - 1]) {
+        end -= 1
+    }
+    let b = list.slice(raw, start, end)
+    let n = list.len(b)
+    if n < 55 {
+        return Error(Length)
+    }
+    if b[2] != b'-' || b[35] != b'-' || b[52] != b'-' {
+        return Error(Separator)
+    }
+    let version = octet(b, 0)?
+    if version == 255 {
+        return Error(Version)
+    }
+    if n > 55 {
+        if version == 0 {
+            return Error(Length)
+        }
+        if b[55] != b'-' {
+            return Error(Separator)
+        }
+        for i in 56 .. n {
+            if b[i] < 33 || b[i] > 126 {
+                return Error(InvalidValue)
+            }
+        }
+    }
+    let mut wire: Inline[u8, 25] = [0; 25]
+    for i in 0 .. 16u64 {
+        wire[i] = octet(b, 3 + i * 2)?
+    }
+    for i in 0 .. 8u64 {
+        wire[16 + i] = octet(b, 36 + i * 2)?
+    }
+    wire[24] = octet(b, 53)?
+    match telemetry.from_w3c(wire) {
+        Ok(ctx) => Ok(ctx),
+        Error(ZeroTrace) => Error(ZeroTraceId),
+        Error(ZeroSpan) => Error(ZeroParentId),
+    }
+}
+
+/// Emit version 00, clearing reserved flags. Level 2 adds the random flag.
+pub fn format_traceparent(ctx: telemetry.Context, profile: Profile) -> String {
+    let (hi, lo) = telemetry.trace_id(ctx)
+    let mut out: Bytes = list.with_capacity(55)
+    list.append(mut out, b"00-")
+    push_digits(mut out, hi, 16, 16)
+    push_digits(mut out, lo, 16, 16)
+    list.push(mut out, b'-')
+    push_digits(mut out, telemetry.span_id(ctx).id, 16, 16)
+    list.push(mut out, b'-')
+    let mask: u8 = if profile == Level1 {
+        1
+    } else {
+        3
+    }
+    push_digits(mut out, int.widen(telemetry.flags(ctx) & mask), 16, 2)
+    result.unwrap(string.from_utf8(take out))
+}
+
+pub type Member {
+    key: String,
+    value: String
+}
+
+/// Validated, unique entries in wire order.
+pub opaque type TraceState {
+    entries: List[Member]
+}
+
+pub fn members(state: TraceState) -> View[List[Member]] in state noalloc {
+    view state.entries
+}
+
+fn lower(c: u8) -> bool noalloc {
+    c >= b'a' && c <= b'z'
+}
+
+fn digit(c: u8) -> bool noalloc {
+    c >= b'0' && c <= b'9'
+}
+
+fn valid_key(b: Bytes, start: u64, end: u64, profile: Profile) -> bool noalloc {
+    if start == end || end - start > 256 || !(lower(b[start]) || digit(b[start])) {
+        return false
+    }
+    let mut tenant = false
+    for i in start + 1 .. end {
+        let c = b[i]
+        if c == b'@' {
+            if profile == Level1 {
+                if tenant || i - start > 241 || end - i > 15 || i + 1 == end || !lower(b[i + 1]) {
+                    return false
+                }
+                tenant = true
+            }
+        } else if !(lower(c) || digit(c) || c == b'_' || c == b'-' || c == b'*' || c == b'/') {
+            return false
+        }
+    }
+    profile == Level2 || tenant || lower(b[start])
+}
+
+fn ows(c: u8) -> bool noalloc {
+    c == b' ' || c == b'\t'
+}
+
+/// Parse one combined header. Count empty members toward the wire limit
+/// but omit them from the result. Leading spaces in values are significant.
+pub fn parse_tracestate(header: String, profile: Profile) -> Result[TraceState, HeaderError] {
+    let b = string.as_bytes(header)
+    let n = list.len(b)
+    if n > 512 {
+        return Error(Length)
+    }
+    let mut entries: List[Member] = list.new()
+    let mut start: u64 = 0
+    let mut count: u64 = 0
+    while start <= n {
+        count += 1
+        if count > 32 {
+            return Error(TooManyMembers)
+        }
+        let mut end = start
+        while end < n && b[end] != b',' {
+            end += 1
+        }
+        let mut first = start
+        start = end + 1
+        while first < end && ows(b[first]) {
+            first += 1
+        }
+        while end > first && ows(b[end - 1]) {
+            end -= 1
+        }
+        if first == end {
+            continue
+        }
+        let mut eq = first
+        while eq < end && b[eq] != b'=' {
+            eq += 1
+        }
+        if eq == end || !valid_key(b, first, eq, profile) {
+            return Error(InvalidKey)
+        }
+        if eq + 1 == end || end - eq - 1 > 256 {
+            return Error(InvalidValue)
+        }
+        for i in eq + 1 .. end {
+            if b[i] < 32 || b[i] > 126 || b[i] == b'=' {
+                return Error(InvalidValue)
+            }
+        }
+        let key = string.slice(header, first, eq)
+        for entry in entries {
+            if key == entry.key {
+                return Error(DuplicateKey)
+            }
+        }
+        list.push(
+            mut entries,
+            Member(key: string.from(key), value: string.from(string.slice(header, eq + 1, end))),
+        )
+    }
+    Ok(TraceState(entries: take entries))
+}
+
+/// Preserve entry order and value text, omitting optional whitespace.
+pub fn format_tracestate(state: TraceState) -> String {
+    let mut out = string.new()
+    for entry in state.entries {
+        if out != "" {
+            string.push(mut out, ",")
+        }
+        string.push(mut out, entry.key)
+        string.push(mut out, "=")
+        string.push(mut out, entry.value)
+    }
+    take out
+}

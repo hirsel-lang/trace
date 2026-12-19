@@ -1,0 +1,137 @@
+//! Deterministic, caller-owned spans. Times are Unix nanoseconds.
+pub type Event {
+    unix_ns: u64,
+    name: String,
+    fields: List[Attribute]
+}
+
+pub opaque type Span {
+    ctx: telemetry.Context,
+    parent: Option[u64],
+    start_ns: u64,
+    name: String,
+    fields: List[Attribute],
+    events: List[Event]
+}
+
+pub type SpanError: key = InvalidChildId | ReversedTime
+
+/// Start a root with a validated, caller-created context.
+pub fn root(
+    ctx: telemetry.Context,
+    start_ns: u64,
+    take name: String,
+    take fields: List[Attribute],
+) -> Span {
+    Span(
+        ctx: clone(ctx),
+        parent: None,
+        start_ns,
+        name: take name,
+        fields: take fields,
+        events: list.new(),
+    )
+}
+
+/// Carry the parent's trace ID and flags into a distinct span.
+pub fn child(
+    parent: telemetry.Context,
+    id: u64,
+    start_ns: u64,
+    take name: String,
+    take fields: List[Attribute],
+) -> Result[Span, SpanError] {
+    let parent_id = telemetry.span_id(parent).id
+    if id == 0 || id == parent_id {
+        return Error(InvalidChildId)
+    }
+    let (hi, lo) = telemetry.trace_id(parent)
+    let ctx = result.unwrap(telemetry.context(hi, lo, id, telemetry.flags(parent)))
+    let mut span = root(ctx, start_ns, take name, take fields)
+    span.parent = Some(parent_id)
+    Ok(take span)
+}
+
+/// The context to pass to logs, child spans, or the next service.
+pub fn context(s: Span) -> telemetry.Context {
+    clone(s.ctx)
+}
+
+fn last_time(s: Span) -> u64 {
+    let n = list.len(s.events)
+    if n == 0 {
+        s.start_ns
+    } else {
+        s.events[n - 1].unix_ns
+    }
+}
+
+/// Append in timestamp order. A rejected event leaves the span unchanged.
+pub fn event(mut s: Span, take e: Event) -> Result[(), SpanError] {
+    if e.unix_ns < last_time(s) {
+        return Error(ReversedTime)
+    }
+    list.push(mut s.events, take e)
+    Ok(())
+}
+
+fn push_named(mut out: Bytes, name: String, mut fields: List[Attribute]) {
+    list.append(mut out, b"\"name\":")
+    std.json.append_quoted(mut out, name)
+    if list.len(fields) > 0 {
+        push_log_fields(mut out, mut fields)
+    }
+}
+
+fn push_event(mut out: Bytes, mut e: Event) {
+    list.append(mut out, b"{\"time\":\"")
+    push_log_time(mut out, e.unix_ns)
+    list.append(mut out, b"\",")
+    push_named(mut out, e.name, mut e.fields)
+    list.push(mut out, b'}')
+}
+
+/// Consume a span and append one JSON line. Validate the end time before writing.
+pub fn export_span(
+    mut out: Bytes,
+    take span: Span,
+    end_ns: u64,
+    status: telemetry.Status,
+) -> Result[(), SpanError] {
+    if end_ns < last_time(span) {
+        return Error(ReversedTime)
+    }
+    let mut s = take span
+    list.push(mut out, b'{')
+    push_named(mut out, s.name, mut s.fields)
+    push_context(mut out, s.ctx)
+    if let Some(id) = s.parent {
+        list.append(mut out, b",\"parent_id\":\"")
+        push_digits(mut out, id, 16, 16)
+        list.push(mut out, b'"')
+    }
+    list.append(mut out, b",\"flags\":")
+    push_digits(mut out, int.widen(telemetry.flags(s.ctx)), 10, 1)
+    list.append(mut out, b",\"start\":\"")
+    push_log_time(mut out, s.start_ns)
+    list.append(mut out, b"\",\"end\":\"")
+    push_log_time(mut out, end_ns)
+    list.append(mut out, b"\",\"status\":\"")
+    list.append(
+        mut out,
+        match status {
+            Unset => b"UNSET",
+            Succeeded => b"OK",
+            Failed => b"ERROR",
+        },
+    )
+    list.append(mut out, b"\",\"events\":[")
+    for i in 0 .. list.len(s.events) {
+        if i > 0 {
+            list.push(mut out, b',')
+        }
+        push_event(mut out, mut s.events[i])
+    }
+    list.append(mut out, b"]}\n")
+    Ok(())
+}

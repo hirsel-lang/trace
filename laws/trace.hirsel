@@ -1,0 +1,112 @@
+fn ok_context(hi: u64, lo: u64, span: u64) -> telemetry.Context {
+    result.unwrap(telemetry.context(hi, lo, span, 0))
+}
+
+@test
+fn leveled_json_log_contract() -> Result[(), ()] {
+    let mut encoded: Bytes = list.new()
+    list.append(mut encoded, b"\xff")
+    trace.encode_line(mut encoded, 1, Debug, None, "", list.new())
+    assert(
+        encoded
+            == b"\xff{\"time\":\"1970-01-01T00:00:00.000000001Z\",\"level\":\"DEBUG\",\"msg\":\"\"}\n",
+    )
+    list.clear(mut encoded)
+    let lg = trace.logger(1700000000123000000, 5000, Info)
+    assert(
+        !trace.enabled(lg, Debug)
+            && trace.enabled(lg, Info)
+            && trace.enabled(lg, Warn)
+            && trace.enabled(lg, Error),
+    )
+    // The below-anchor reading would overflow if a filtered line used it.
+    assert(!trace.log(mut encoded, lg, 0, Debug, None, "filtered", list.new()))
+    assert(list.len(encoded) == 0)
+    let mut raw: Bytes = list.new()
+    list.append(mut raw, b"hidden-credential")
+    let token = result.unwrap(secret.seal(take raw, "mac"))
+    let mut fields: List[trace.Attribute] = list.new()
+    for i in 0 .. 21u64 {
+        list.push(mut fields, trace.Attribute(key: "attempt", value: Int(int.narrow(i))))
+    }
+    let large: f64 = 1.0e308
+    let infinity = large * 10.0
+    list.push(mut fields, trace.Attribute(key: "z", value: Str("é\u{0001}")))
+    list.push(
+        mut fields,
+        trace.Attribute(key: "token", value: Str(string.from(secret.render(token)))),
+    )
+    list.push(mut fields, trace.Attribute(key: "nan", value: Double(infinity - infinity)))
+    list.push(mut fields, trace.Attribute(key: "min", value: Int(-9223372036854775808)))
+    list.push(mut fields, trace.Attribute(key: "msg", value: Bool(true)))
+    list.push(mut fields, trace.Attribute(key: "finite", value: Double(1.0e-6)))
+    list.push(mut fields, trace.Attribute(key: "bytes", value: Blob(b"\xff")))
+    list.push(mut fields, trace.Attribute(key: "b\"ack", value: Double(-infinity)))
+    list.push(mut fields, trace.Attribute(key: "ahead", value: Double(infinity)))
+    let ctx = Some(ok_context(0x1234, 0xabcdef, 0x9))
+    assert(trace.log(mut encoded, lg, 7345, Warn, ctx, "quote \" slash \\ line\nnext", take fields))
+    assert(
+        encoded
+            == string.as_bytes(
+                "{\"time\":\"2023-11-14T22:13:20.123002345Z\",\"level\":\"WARN\",\"msg\":\"quote \\\" slash \\\\ line\\nnext\",\"trace_id\":\"00000000000012340000000000abcdef\",\"span_id\":\"0000000000000009\",\"attributes\":{\"ahead\":\"Infinity\",\"attempt\":20,\"b\\\"ack\":\"-Infinity\",\"bytes\":\"/w==\",\"finite\":1e-6,\"min\":-9223372036854775808,\"msg\":true,\"nan\":\"NaN\",\"token\":\"[secret]\",\"z\":\"é\\u0001\"}}\n",
+            ),
+    )
+    list.clear(mut encoded)
+    assert(trace.log(mut encoded, lg, 7346, Error, None, "shorter", list.new()))
+    assert(
+        encoded
+            == b"{\"time\":\"2023-11-14T22:13:20.123002346Z\",\"level\":\"ERROR\",\"msg\":\"shorter\"}\n",
+    )
+    Ok(())
+}
+
+@test
+fn span_tree_json() -> Result[(), ()] {
+    let ctx = result.unwrap(telemetry.context(0, 17, 10, 3))
+    let root = trace.root(ctx, 1, "serve", [])
+    let mut s = result
+        .unwrap(trace.child(
+        trace.context(root),
+        11,
+        2,
+        "read",
+        [trace.Attribute(key: "size", value: Int(4))],
+    ))
+    assert(
+        trace.format_traceparent(trace.context(s), Level2)
+            == "00-00000000000000000000000000000011-000000000000000b-03",
+    )
+    result
+        .unwrap(trace.event(
+        mut s,
+        trace.Event(
+            unix_ns: 3,
+            name: "a\nb",
+            fields: [trace.Attribute(key: "hit", value: Bool(false))],
+        ),
+    ))
+    result.unwrap(trace.event(mut s, trace.Event(unix_ns: 4, name: "end", fields: [])))
+    let mut out: Bytes = list.new()
+    result.unwrap(trace.export_span(mut out, take s, 4, Succeeded))
+    result.unwrap(trace.export_span(mut out, take root, 5, Unset))
+    assert(
+        out
+            == b"{\"name\":\"read\",\"attributes\":{\"size\":4},\"trace_id\":\"00000000000000000000000000000011\",\"span_id\":\"000000000000000b\",\"parent_id\":\"000000000000000a\",\"flags\":3,\"start\":\"1970-01-01T00:00:00.000000002Z\",\"end\":\"1970-01-01T00:00:00.000000004Z\",\"status\":\"OK\",\"events\":[{\"time\":\"1970-01-01T00:00:00.000000003Z\",\"name\":\"a\\nb\",\"attributes\":{\"hit\":false}},{\"time\":\"1970-01-01T00:00:00.000000004Z\",\"name\":\"end\"}]}\n{\"name\":\"serve\",\"trace_id\":\"00000000000000000000000000000011\",\"span_id\":\"000000000000000a\",\"flags\":3,\"start\":\"1970-01-01T00:00:00.000000001Z\",\"end\":\"1970-01-01T00:00:00.000000005Z\",\"status\":\"UNSET\",\"events\":[]}\n",
+    )
+    Ok(())
+}
+
+@test
+fn invalid_span() -> Result[(), ()] {
+    let ctx = ok_context(1, 0, 7)
+    assert(result.is_err(trace.child(ctx, 0, 10, "", [])))
+    assert(result.is_err(trace.child(ctx, 7, 10, "", [])))
+    let mut s = trace.root(ctx, 10, "", [])
+    assert(result.is_err(trace.event(mut s, trace.Event(unix_ns: 9, name: "", fields: []))))
+    result.unwrap(trace.event(mut s, trace.Event(unix_ns: 12, name: "", fields: [])))
+    assert(result.is_err(trace.event(mut s, trace.Event(unix_ns: 11, name: "", fields: []))))
+    let mut out: Bytes = b"prefix"
+    assert(result.is_err(trace.export_span(mut out, take s, 11, Failed)))
+    assert(out == b"prefix")
+    Ok(())
+}
