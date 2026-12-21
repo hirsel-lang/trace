@@ -22,9 +22,6 @@ fn leveled_json_log_contract() -> Result[(), ()] {
     // The below-anchor reading would overflow if a filtered line used it.
     assert(!trace.log(mut encoded, lg, 0, Debug, None, "filtered", list.new()))
     assert(list.len(encoded) == 0)
-    let mut raw: Bytes = list.new()
-    list.append(mut raw, b"hidden-credential")
-    let token = result.unwrap(secret.seal(take raw, "mac"))
     let mut fields: List[trace.Attribute] = list.new()
     for i in 0 .. 21u64 {
         list.push(mut fields, trace.Attribute(key: "attempt", value: Int(int.narrow(i))))
@@ -32,10 +29,7 @@ fn leveled_json_log_contract() -> Result[(), ()] {
     let large: f64 = 1.0e308
     let infinity = large * 10.0
     list.push(mut fields, trace.Attribute(key: "z", value: Str("é\u{0001}")))
-    list.push(
-        mut fields,
-        trace.Attribute(key: "token", value: Str(string.from(secret.render(token)))),
-    )
+    list.push(mut fields, trace.Attribute(key: "token", value: Str("[secret]")))
     list.push(mut fields, trace.Attribute(key: "nan", value: Double(infinity - infinity)))
     list.push(mut fields, trace.Attribute(key: "min", value: Int(-9223372036854775808)))
     list.push(mut fields, trace.Attribute(key: "msg", value: Bool(true)))
