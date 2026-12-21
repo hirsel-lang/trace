@@ -66,4 +66,4 @@ wins. Strings use JSON escaping, integers keep full precision, nonfinite
 doubles become quoted names, and blobs use padded base64. Only supply
 values safe to disclose. Use `secret.render` for a redacted placeholder.
 
-Run `hirsel test . --locked --rerun` for the JSON contracts and W3C vectors.
+Run `hirsel test . --all --locked --rerun` for the JSON contracts and W3C vectors.
