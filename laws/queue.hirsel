@@ -1,0 +1,51 @@
+/// bug: a full queue loses or splits a line without counting it, an exporter that stops before
+/// `advance` loses its batch, or the buffer grows past twice its limit.
+/// oracle: std's JSON reader and recorded = exported + dropped.
+@test
+fn slow_and_cancelled_export_accounts_for_every_span() -> Result[(), ()] {
+    let ctx = result.unwrap(telemetry.context(1, 2, 3, 1))
+    let mut q = trace.queue(1000)
+    let mut received: Bytes = list.new()
+    let mut line: Bytes = list.new()
+    let mut accepted: List[String] = list.new()
+    for i in 0 .. 600u64 {
+        let name = "work \(i)\n"
+        let s = result.unwrap(trace.child(ctx, i + 10, i, clone(name), []))
+        list.clear(mut line)
+        result.unwrap(trace.export_span(mut line, take s, i + 1, Succeeded))
+        if trace.offer(mut q, line) {
+            list.push(mut accepted, clone(name))
+        }
+        assert(list.len(trace.pending(q)) <= 1000)
+        if i % 3 == 0 {
+            let n = order.min(list.len(trace.pending(q)), 150)
+            let batch = clone(list.slice(trace.pending(q), 0, n))
+            // Every fifth write is cancelled before anything is sent.
+            if i % 15 != 0 {
+                list.append(mut received, batch)
+                trace.advance(mut q, n)
+            }
+        }
+    }
+    list.append(mut received, trace.pending(q))
+    let rest = list.len(trace.pending(q))
+    trace.advance(mut q, rest)
+    assert(list.is_empty(trace.pending(q)))
+    let text = result.unwrap(string.from_utf8(take received))
+    let mut read: List[String] = list.new()
+    let mut start = 0u64
+    for i in 0 .. string.byte_len(text) {
+        if string.as_bytes(text)[i] == b'\n' {
+            region heap {
+                let doc = result.unwrap(std.json.parse(heap, string.slice(text, start, i)))
+                list.push(mut read, result.unwrap(std.json.text_field(doc, "name")))
+            }
+            start = i + 1
+        }
+    }
+    assert(start == string.byte_len(text) && read == accepted)
+    assert(trace.dropped(q) > 0 && list.len(read) + trace.dropped(q) == 600)
+    list.fill(mut line, 1001, b'x')
+    assert(!trace.offer(mut q, line))
+    Ok(())
+}

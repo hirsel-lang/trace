@@ -1,0 +1,40 @@
+// A bounded buffer of encoded lines between the code that records and a slow writer.
+pub opaque type Queue: send {
+    bytes: Bytes,
+    sent: u64,
+    limit: u64,
+    dropped: u64
+}
+
+pub fn queue(limit: u64) -> Queue {
+    Queue(bytes: list.new(), sent: 0, limit, dropped: 0)
+}
+
+pub fn offer(mut q: Queue, line: Bytes) -> bool {
+    if list.len(line) > q.limit - list.len(pending(q)) {
+        q.dropped += 1
+        return false
+    }
+    list.append(mut q.bytes, line)
+    true
+}
+
+pub fn pending(q: Queue) -> View[Bytes] in q noalloc {
+    list.slice(q.bytes, q.sent, list.len(q.bytes))
+}
+
+pub fn advance(mut q: Queue, written: u64) {
+    let left = list.len(pending(q))
+    assert(written <= left)
+    q.sent += written
+    let keep = left - written
+    if q.sent >= keep {
+        list.copy_within(mut q.bytes, q.sent, 0, keep)
+        list.truncate(mut q.bytes, keep)
+        q.sent = 0
+    }
+}
+
+pub fn dropped(q: Queue) -> u64 noalloc {
+    q.dropped
+}

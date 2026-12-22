@@ -61,6 +61,17 @@ Monotonic readings before the anchor and timestamp overflow fail with
 `Overflow`. Clear the caller-owned buffer between writes to reuse storage.
 The caller handles partial writes and errors.
 
+## Export through a bounded queue
+
+`queue(limit)` holds at most `limit` bytes of encoded lines between the code
+that records and a slow writer. `offer(mut q, line)` copies one line, or
+returns false and counts it in `dropped(q)` when it does not fit; lines
+already queued stay. Write from `pending(q)` and then call
+`advance(mut q, n)` with the bytes written, which may end inside a line. A
+writer cancelled before `advance` leaves its bytes queued for the next one,
+so a line may be sent again but is not lost. The buffer stays within twice
+`limit`.
+
 Times are UTC with nine fractional digits. Fields sort by key, last value
 wins. Strings use JSON escaping, integers keep full precision, nonfinite
 doubles become quoted names, and blobs use padded base64. Only supply

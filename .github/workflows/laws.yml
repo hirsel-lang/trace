@@ -23,10 +23,11 @@ jobs:
       required: |
         hirsel.ai/trace@1/laws/traceparent_invalid
         hirsel.ai/trace@1/laws/tracestate_limits
+        hirsel.ai/trace@1/laws/slow_and_cancelled_export_accounts_for_every_span
         hirsel.ai/trace@1/laws/invalid_span
         hirsel.ai/trace@1/laws/leveled_json_log_contract
         hirsel.ai/trace@1/laws/span_tree_json
         hirsel.ai/trace@1/laws/traceparent_versions_and_flags
         hirsel.ai/trace@1/laws/tracestate_combined_header
         hirsel.ai/trace@1/laws/tracestate_key_profiles
-      floors: '{".": 8}'
+      floors: '{".": 9}'
