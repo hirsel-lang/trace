@@ -1,10 +1,16 @@
+// Spans, and the lines and headers around them, cross tasks only while they are `send`.
+fn moved[T: send](take x: T) -> T {
+    take x
+}
+
 /// bug: a full queue loses or splits a line without counting it, an exporter that stops before
 /// `advance` loses its batch, or the buffer grows past twice its limit.
 /// oracle: std's JSON reader and recorded = exported + dropped.
 @test
 fn slow_and_cancelled_export_accounts_for_every_span() -> Result[(), ()] {
     let ctx = result.unwrap(telemetry.context(1, 2, 3, 1))
-    let mut q = trace.queue(1000)
+    let mut q = moved(trace.queue(1000))
+    let _ = moved(result.unwrap(trace.parse_tracestate("a=1", Level1)))
     let mut received: Bytes = list.new()
     let mut line: Bytes = list.new()
     let mut accepted: List[String] = list.new()
@@ -12,7 +18,7 @@ fn slow_and_cancelled_export_accounts_for_every_span() -> Result[(), ()] {
         let name = "work \(i)\n"
         let s = result.unwrap(trace.child(ctx, i + 10, i, clone(name), []))
         list.clear(mut line)
-        result.unwrap(trace.export_span(mut line, take s, i + 1, Succeeded))
+        result.unwrap(trace.export_span(mut line, moved(take s), i + 1, Succeeded))
         if trace.offer(mut q, line) {
             list.push(mut accepted, clone(name))
         }

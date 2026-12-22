@@ -100,13 +100,13 @@ pub fn format_traceparent(ctx: telemetry.Context, profile: Profile) -> String {
     result.unwrap(string.from_utf8(take out))
 }
 
-pub type Member {
+pub type Member: send {
     key: String,
     value: String
 }
 
 /// Validated, unique entries in wire order.
-pub opaque type TraceState {
+pub opaque type TraceState: send {
     entries: List[Member]
 }
 

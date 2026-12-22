@@ -1,11 +1,11 @@
 //! Deterministic, caller-owned spans. Times are Unix nanoseconds.
-pub type Event {
+pub type Event: send {
     unix_ns: u64,
     name: String,
     fields: List[Attribute]
 }
 
-pub opaque type Span {
+pub opaque type Span: send {
     ctx: telemetry.Context,
     parent: Option[u64],
     start_ns: u64,

@@ -1,8 +1,8 @@
 /// The value of one log field.
-pub type Value = Str(String) | Bool(bool) | Int(i64) | Double(f64) | Blob(Bytes)
+pub type Value: send = Str(String) | Bool(bool) | Int(i64) | Double(f64) | Blob(Bytes)
 
 /// One log field.
-pub type Attribute {
+pub type Attribute: send {
     key: String,
     value: Value
 }
