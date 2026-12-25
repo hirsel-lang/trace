@@ -47,22 +47,9 @@ fn push_log_time(mut out: Bytes, unix_ns: u64) {
         int.narrow(unix_ns / 1000000000),
         int.narrow(unix_ns % 1000000000),
     ))
-    let civil = option.unwrap(std.time.civil(stamp, 0))
-    let date = std.time.date_of(civil)
-    push_digits(mut out, int.widen(std.time.year(date)), 10, 4)
-    list.push(mut out, b'-')
-    push_digits(mut out, int.widen(std.time.month(date)), 10, 2)
-    list.push(mut out, b'-')
-    push_digits(mut out, int.widen(std.time.day(date)), 10, 2)
-    list.push(mut out, b'T')
-    push_digits(mut out, int.widen(std.time.hour(civil)), 10, 2)
-    list.push(mut out, b':')
-    push_digits(mut out, int.widen(std.time.minute(civil)), 10, 2)
-    list.push(mut out, b':')
-    push_digits(mut out, int.widen(std.time.second(civil)), 10, 2)
-    list.push(mut out, b'.')
-    push_digits(mut out, int.widen(std.time.nanos(civil)), 10, 9)
-    list.push(mut out, b'Z')
+    let mut formatted = string.with_capacity(30)
+    result.unwrap(std.time.push_rfc3339(mut formatted, stamp, 0, 9))
+    list.append(mut out, string.as_bytes(formatted))
 }
 
 fn push_level(mut out: Bytes, level: telemetry.Level) {
