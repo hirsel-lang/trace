@@ -41,6 +41,21 @@ fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
     let _ = bytebuf.append_inline(mut out, digits, first, 64)
 }
 
+fn push_hex64(mut out: Bytes, n: u64) {
+    let mut digits: Inline[u8, 16] = [b'0'; 16]
+    let mut v = n
+    let mut i = 16u64
+    while v != 0 {
+        i -= 1
+        let d: u8 = int.narrow(v & 15)
+        let letter = (d + 6) >> 4
+        digits[i] = b'0' + d + letter * (b'a' - b'0' - 10)
+        v >>= 4
+    }
+    list.reserve(mut out, 16)
+    let _ = bytebuf.append_inline(mut out, digits, 0, 16)
+}
+
 fn write_pair(mut buf: Inline[u8, 30], at: u64, n: u64) noalloc {
     buf[at] = b'0' + int.narrow(n / 10)
     buf[at + 1] = b'0' + int.narrow(n % 10)
@@ -168,10 +183,10 @@ fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
 fn push_context(mut out: Bytes, x: telemetry.Context) {
     list.append(mut out, b",\"trace_id\":\"")
     let (hi, lo) = telemetry.trace_id(x)
-    push_digits(mut out, hi, 16, 16)
-    push_digits(mut out, lo, 16, 16)
+    push_hex64(mut out, hi)
+    push_hex64(mut out, lo)
     list.append(mut out, b"\",\"span_id\":\"")
-    push_digits(mut out, telemetry.span_id(x).id, 16, 16)
+    push_hex64(mut out, telemetry.span_id(x).id)
     list.push(mut out, b'"')
 }
 

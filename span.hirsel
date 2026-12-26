@@ -107,7 +107,7 @@ pub fn export_span(
     push_context(mut out, s.ctx)
     if let Some(id) = s.parent {
         list.append(mut out, b",\"parent_id\":\"")
-        push_digits(mut out, id, 16, 16)
+        push_hex64(mut out, id)
         list.push(mut out, b'"')
     }
     list.append(mut out, b",\"flags\":")
