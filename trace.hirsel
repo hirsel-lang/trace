@@ -33,7 +33,29 @@ fn level_rank(level: telemetry.Level) -> u8 noalloc {
     }
 }
 
+fn push_u64_dec(mut out: Bytes, n: u64) {
+    if n < 10 {
+        list.push(mut out, b'0' + int.narrow(n))
+        return
+    }
+    let mut digits: Inline[u8, 20] = [0; 20]
+    let mut v = n
+    let mut i = 20u64
+    while v != 0 {
+        i -= 1
+        let q = v / 10
+        digits[i] = b'0' + int.narrow(v - q * 10)
+        v = q
+    }
+    list.reserve(mut out, 20 - i)
+    let _ = bytebuf.append_inline(mut out, digits, i, 20)
+}
+
 fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
+    if radix == 10 && width == 1 {
+        push_u64_dec(mut out, n)
+        return
+    }
     let mut digits: Inline[u8, 64] = [b'0'; 64]
     let unpadded = int.radix_digits(n, radix, mut digits)
     let first = order.min(unpadded, 64 - width)
@@ -57,6 +79,11 @@ fn push_hex64(mut out: Bytes, n: u64) {
 }
 
 fn write_pair(mut buf: Inline[u8, 30], at: u64, n: u64) noalloc {
+    buf[at] = b'0' + int.narrow(n / 10)
+    buf[at + 1] = b'0' + int.narrow(n % 10)
+}
+
+fn write_pair64(mut buf: Inline[u8, 64], at: u64, n: u64) noalloc {
     buf[at] = b'0' + int.narrow(n / 10)
     buf[at + 1] = b'0' + int.narrow(n % 10)
 }
@@ -90,26 +117,317 @@ fn push_log_time(mut out: Bytes, unix_ns: u64) {
     list.append(mut out, bytebuf.view_inline(buf, 0, 30))
 }
 
-fn push_level(mut out: Bytes, level: telemetry.Level) {
-    list.append(
-        mut out,
-        match level {
-            Debug => b"DEBUG",
-            Info => b"INFO",
-            Warn => b"WARN",
-            Error => b"ERROR",
-        },
-    )
+fn push_log_header(mut out: Bytes, unix_ns: u64, level: telemetry.Level) {
+    let seconds = unix_ns / 1000000000
+    let date = option.unwrap(std.time.from_days(int.narrow(seconds / 86400)))
+    let year: u64 = int.widen(std.time.year(date))
+    let clock = seconds % 86400
+    let ns = unix_ns % 1000000000
+    let mut hdr: Inline[u8, 64] = match level {
+        Debug => [
+            b'{',
+            b'"',
+            b't',
+            b'i',
+            b'm',
+            b'e',
+            b'"',
+            b':',
+            b'"',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'T',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b'.',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'Z',
+            b'"',
+            b',',
+            b'"',
+            b'l',
+            b'e',
+            b'v',
+            b'e',
+            b'l',
+            b'"',
+            b':',
+            b'"',
+            b'D',
+            b'E',
+            b'B',
+            b'U',
+            b'G',
+            b'"',
+            b',',
+            b'"',
+            b'm',
+            b's',
+            b'g',
+            b'"',
+            b':',
+            0,
+        ],
+        Info => [
+            b'{',
+            b'"',
+            b't',
+            b'i',
+            b'm',
+            b'e',
+            b'"',
+            b':',
+            b'"',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'T',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b'.',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'Z',
+            b'"',
+            b',',
+            b'"',
+            b'l',
+            b'e',
+            b'v',
+            b'e',
+            b'l',
+            b'"',
+            b':',
+            b'"',
+            b'I',
+            b'N',
+            b'F',
+            b'O',
+            b'"',
+            b',',
+            b'"',
+            b'm',
+            b's',
+            b'g',
+            b'"',
+            b':',
+            0,
+            0,
+        ],
+        Warn => [
+            b'{',
+            b'"',
+            b't',
+            b'i',
+            b'm',
+            b'e',
+            b'"',
+            b':',
+            b'"',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'T',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b'.',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'Z',
+            b'"',
+            b',',
+            b'"',
+            b'l',
+            b'e',
+            b'v',
+            b'e',
+            b'l',
+            b'"',
+            b':',
+            b'"',
+            b'W',
+            b'A',
+            b'R',
+            b'N',
+            b'"',
+            b',',
+            b'"',
+            b'm',
+            b's',
+            b'g',
+            b'"',
+            b':',
+            0,
+            0,
+        ],
+        Error => [
+            b'{',
+            b'"',
+            b't',
+            b'i',
+            b'm',
+            b'e',
+            b'"',
+            b':',
+            b'"',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'-',
+            b'0',
+            b'0',
+            b'T',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b':',
+            b'0',
+            b'0',
+            b'.',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'0',
+            b'Z',
+            b'"',
+            b',',
+            b'"',
+            b'l',
+            b'e',
+            b'v',
+            b'e',
+            b'l',
+            b'"',
+            b':',
+            b'"',
+            b'E',
+            b'R',
+            b'R',
+            b'O',
+            b'R',
+            b'"',
+            b',',
+            b'"',
+            b'm',
+            b's',
+            b'g',
+            b'"',
+            b':',
+            0,
+        ],
+    }
+    let hdr_len: u64 = match level {
+        Debug | Error => 63,
+        Info | Warn => 62,
+    }
+    write_pair64(mut hdr, 9, year / 100)
+    write_pair64(mut hdr, 11, year % 100)
+    write_pair64(mut hdr, 14, int.widen(std.time.month(date)))
+    write_pair64(mut hdr, 17, int.widen(std.time.day(date)))
+    write_pair64(mut hdr, 20, clock / 3600)
+    write_pair64(mut hdr, 23, clock / 60 % 60)
+    write_pair64(mut hdr, 26, clock % 60)
+    hdr[29] = b'0' + int.narrow(ns / 100000000)
+    write_pair64(mut hdr, 30, ns / 1000000 % 100)
+    write_pair64(mut hdr, 32, ns / 10000 % 100)
+    write_pair64(mut hdr, 34, ns / 100 % 100)
+    write_pair64(mut hdr, 36, ns % 100)
+    let _ = bytebuf.append_inline(mut out, hdr, 0, hdr_len)
 }
 
 fn push_log_int(mut out: Bytes, n: i64) {
-    if n < 0 {
-        list.push(mut out, b'-')
-        let magnitude: u64 = int.narrow(-(n + 1))
-        push_digits(mut out, magnitude + 1, 10, 1)
-    } else {
-        push_digits(mut out, int.narrow(n), 10, 1)
+    if n >= 0 && n < 10 {
+        list.push(mut out, b'0' + int.narrow(n))
+        return
     }
+    let mut digits: Inline[u8, 20] = [0; 20]
+    let mut v = int.unsigned_abs(n)
+    let mut i = 20u64
+    while v != 0 {
+        i -= 1
+        let q = v / 10
+        digits[i] = b'0' + int.narrow(v - q * 10)
+        v = q
+    }
+    if n < 0 {
+        i -= 1
+        digits[i] = b'-'
+    }
+    list.reserve(mut out, 20 - i)
+    let _ = bytebuf.append_inline(mut out, digits, i, 20)
 }
 
 fn push_log_value(mut out: Bytes, value: Value) {
@@ -133,7 +451,7 @@ fn push_log_value(mut out: Bytes, value: Value) {
                         list.append(mut b, string.as_bytes(s))
                     },
                     fn(mut b: Bytes, n: u64) {
-                        push_digits(mut b, n, 10, 1)
+                        push_u64_dec(mut b, n)
                     },
                 )
             } else if float.gt(x, 0.0) {
@@ -145,24 +463,21 @@ fn push_log_value(mut out: Bytes, value: Value) {
             }
         },
         Blob(b) => {
-            list.push(mut out, b'"')
+            list.reserve(mut out, ((list.len(b) + 2) / 3) * 4 + 2)
+            let _ = list.push_within(mut out, b'"')
             std.base64.encode_bytes(mut out, b)
-            list.push(mut out, b'"')
+            let _ = list.push_within(mut out, b'"')
         },
     }
 }
 
-fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
-    let n = list.len(fields)
-    if n > 1 {
-        list.sort_stable(
-            mut fields,
-            fn(a: Attribute, b: Attribute) -> Order {
-                order.compare(a.key, b.key)
-            },
-        )
-    }
-    list.append(mut out, b",\"attributes\":{")
+fn push_log_field(mut out: Bytes, field: Attribute) {
+    std.json.append_quoted(mut out, field.key)
+    list.push(mut out, b':')
+    push_log_value(mut out, field.value)
+}
+
+fn push_log_fields_dedup(mut out: Bytes, fields: List[Attribute], n: u64) {
     let mut first = true
     for i in 0 .. n {
         let field = fields[i]
@@ -173,9 +488,101 @@ fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
             list.push(mut out, b',')
         }
         first = false
-        std.json.append_quoted(mut out, field.key)
-        list.push(mut out, b':')
-        push_log_value(mut out, field.value)
+        push_log_field(mut out, field)
+    }
+}
+
+fn push_log_fields_unsorted(mut out: Bytes, mut fields: List[Attribute], n: u64, bad: u64) {
+    if n <= 16 {
+        let mut idx: Inline[u8, 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        for i in bad .. n {
+            let cur: u8 = int.narrow(i)
+            let cur_key = fields[i].key
+            let mut j = i
+            while j > 0 && fields[int.widen(idx[j - 1])].key > cur_key {
+                idx[j] = idx[j - 1]
+                j -= 1
+            }
+            idx[j] = cur
+        }
+        let mut first = true
+        for i in 0 .. n {
+            let field = fields[int.widen(idx[i])]
+            if i + 1 < n && field.key == fields[int.widen(idx[i + 1])].key {
+                continue
+            }
+            if !first {
+                list.push(mut out, b',')
+            }
+            first = false
+            push_log_field(mut out, field)
+        }
+        return
+    }
+    list.sort_stable(
+        mut fields,
+        fn(a: Attribute, b: Attribute) -> Order {
+            order.compare(a.key, b.key)
+        },
+    )
+    push_log_fields_dedup(mut out, fields, n)
+}
+
+fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
+    let n = list.len(fields)
+    list.append(mut out, b",\"attributes\":{")
+    if n == 0 {
+        list.push(mut out, b'}')
+        return
+    }
+    if n == 1 {
+        push_log_field(mut out, fields[0])
+        list.push(mut out, b'}')
+        return
+    }
+    if n == 2 {
+        match order.compare(fields[0].key, fields[1].key) {
+            Less => {
+                push_log_field(mut out, fields[0])
+                list.push(mut out, b',')
+                push_log_field(mut out, fields[1])
+            },
+            Greater => {
+                push_log_field(mut out, fields[1])
+                list.push(mut out, b',')
+                push_log_field(mut out, fields[0])
+            },
+            Equal => push_log_field(mut out, fields[1]),
+        }
+        list.push(mut out, b'}')
+        return
+    }
+    let mut bad = n
+    let mut has_dup = false
+    for i in 1 .. n {
+        match order.compare(fields[i - 1].key, fields[i].key) {
+            Less => (),
+            Equal => {
+                has_dup = true
+            },
+            Greater => {
+                bad = i
+                break
+            },
+        }
+    }
+    if bad == n {
+        if !has_dup {
+            push_log_field(mut out, fields[0])
+            for i in 1 .. n {
+                list.push(mut out, b',')
+                push_log_field(mut out, fields[i])
+            }
+        } else {
+            push_log_fields_dedup(mut out, fields, n)
+        }
+    } else {
+        push_log_fields_unsorted(mut out, mut fields, n, bad)
     }
     list.push(mut out, b'}')
 }
@@ -190,6 +597,22 @@ fn push_context(mut out: Bytes, x: telemetry.Context) {
     list.push(mut out, b'"')
 }
 
+fn estimate_fields_bytes(fields: List[Attribute]) -> u64 noalloc {
+    let mut total = 16u64
+    for i in 0 .. list.len(fields) {
+        let f = fields[i]
+        total += string.byte_len(f.key) + 4
+        total += match f.value {
+            Str(s) => string.byte_len(s) + 2,
+            Bool(_) => 5,
+            Int(_) => 12,
+            Double(_) => 16,
+            Blob(b) => ((list.len(b) + 2) / 3) * 4 + 2,
+        }
+    }
+    total
+}
+
 /// Appends one JSON log line, including its final newline. Takes fields to sort them
 /// by key, keeping the last value for each key. Pure.
 /// Fails: Capacity. Alloc: GROWTH of out and the stable sort's temporary storage.
@@ -201,16 +624,35 @@ pub fn encode_line(
     msg: String,
     take fields: List[Attribute],
 ) {
-    list.append(mut out, b"{\"time\":\"")
-    push_log_time(mut out, unix_ns)
-    list.append(mut out, b"\",\"level\":\"")
-    push_level(mut out, level)
-    list.append(mut out, b"\",\"msg\":")
+    let n = list.len(fields)
+    let mut needed = 67 + string.byte_len(msg)
+    if let Some(_) = ctx {
+        needed += 75
+    }
+    let spare = list.capacity(out) - list.len(out)
+    let min_needed = if n != 0 {
+        needed + 16 + n * 24
+    } else {
+        needed
+    }
+    if spare < min_needed {
+        if n != 0 {
+            needed += estimate_fields_bytes(fields)
+        }
+        list.reserve(mut out, needed)
+    }
+    push_log_header(mut out, unix_ns, level)
     std.json.append_quoted(mut out, msg)
     if let Some(x) = ctx {
         push_context(mut out, x)
     }
-    if list.len(fields) != 0 {
+    if n == 1 {
+        list.append(mut out, b",\"attributes\":{")
+        push_log_field(mut out, fields[0])
+        list.append(mut out, b"}}\n")
+        return
+    }
+    if n != 0 {
         let mut sorted = take fields
         push_log_fields(mut out, mut sorted)
     }
