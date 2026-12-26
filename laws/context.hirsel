@@ -24,9 +24,25 @@ fn traceparent_versions_and_flags() -> Result[(), ()] {
             == "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-03",
     )
     for flag in 0 .. 256u64 {
-        let x = result.unwrap(telemetry.context(0, 1, 1, int.narrow(flag)))
-        let y = result.unwrap(trace.parse_traceparent(trace.format_traceparent(x, Level2)))
-        assert(telemetry.flags(y) == int.narrow(flag & 3))
+        let hi = flag * 0x0101010101010101
+        let lo = 18446744073709551615 - hi
+        let span = lo | 1
+        let x = result.unwrap(telemetry.context(hi, lo, span, int.narrow(flag)))
+        let profiles: List[trace.Profile] = [Level1, Level2]
+        for profile in profiles {
+            let mask: u64 = if profile == Level1 {
+                1
+            } else {
+                3
+            }
+            let expected = "00-\(hi:016x)\(lo:016x)-\(span:016x)-\(flag & mask:02x)"
+            let encoded = trace.format_traceparent(x, profile)
+            assert(encoded == expected)
+            let y = result.unwrap(trace.parse_traceparent(encoded))
+            assert(telemetry.trace_id(y) == (hi, lo))
+            assert(telemetry.span_id(y).id == span)
+            assert(telemetry.flags(y) == int.narrow(flag & mask))
+        }
     }
     Ok(())
 }
@@ -126,5 +142,23 @@ fn tracestate_limits() -> Result[(), ()] {
     string.push_fill(mut combined, 'x', 247)
     assert(result.is_ok(trace.parse_tracestate(combined, Level2)))
     assert(result.is_err(trace.parse_tracestate("\(combined)x", Level2)))
+    Ok(())
+}
+
+@test
+fn tracestate_delimiter_positions() -> Result[(), ()] {
+    let mut key = string.new()
+    for _ in 0 .. 256u64 {
+        string.push_char(mut key, 'k')
+        let wire = "\t\(key)= z \t, ,b=value,"
+        let parsed = result.unwrap(trace.parse_tracestate(wire, Level1))
+        assert(trace.format_tracestate(parsed) == "\(key)= z,b=value")
+        let Error(InvalidKey) = trace.parse_tracestate("\(key),b=value", Level1) else {
+            fail("equals in next member")
+        }
+        let Error(InvalidValue) = trace.parse_tracestate("b=\(key)=x", Level1) else {
+            fail("second equals in value")
+        }
+    }
     Ok(())
 }

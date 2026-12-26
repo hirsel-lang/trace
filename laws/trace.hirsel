@@ -55,6 +55,34 @@ fn leveled_json_log_contract() -> Result[(), ()] {
 }
 
 @test
+fn log_time_matches_rfc3339() -> Result[(), ()] {
+    let mut unix_ns = 0u64
+    for i in 0 .. 512u64 {
+        unix_ns = match i {
+            0 => 0,
+            1 => 951782400000000123,
+            2 => 18446744073709551615,
+            _ => int.wrapping_add(int.wrapping_mul(unix_ns, 6364136223846793005), 1),
+        }
+        let stamp = option
+            .unwrap(std.time.from_unix(
+            int.narrow(unix_ns / 1000000000),
+            int.narrow(unix_ns % 1000000000),
+        ))
+        let mut expected = string.new()
+        result.unwrap(std.time.push_rfc3339(mut expected, stamp, 0, 9))
+        let mut out: Bytes = b"\xff"
+        trace.encode_line(mut out, unix_ns, Info, None, "", list.new())
+        assert(out[0] == 255)
+        assert(
+            list.slice(out, 1, list.len(out))
+                == string.as_bytes("{\"time\":\"\(expected)\",\"level\":\"INFO\",\"msg\":\"\"}\n"),
+        )
+    }
+    Ok(())
+}
+
+@test
 fn span_tree_json() -> Result[(), ()] {
     let ctx = result.unwrap(telemetry.context(0, 17, 10, 3))
     let root = trace.root(ctx, 1, "serve", [])

@@ -83,21 +83,17 @@ pub fn parse_traceparent(header: String) -> Result[telemetry.Context, HeaderErro
 
 /// Emit version 00, clearing reserved flags. Level 2 adds the random flag.
 pub fn format_traceparent(ctx: telemetry.Context, profile: Profile) -> String {
-    let (hi, lo) = telemetry.trace_id(ctx)
-    let mut out: Bytes = list.with_capacity(55)
-    list.append(mut out, b"00-")
-    push_digits(mut out, hi, 16, 16)
-    push_digits(mut out, lo, 16, 16)
-    list.push(mut out, b'-')
-    push_digits(mut out, telemetry.span_id(ctx).id, 16, 16)
-    list.push(mut out, b'-')
+    let mut wire = telemetry.w3c(ctx)
     let mask: u8 = if profile == Level1 {
         1
     } else {
         3
     }
-    push_digits(mut out, int.widen(telemetry.flags(ctx) & mask), 16, 2)
-    result.unwrap(string.from_utf8(take out))
+    wire[24] = wire[24] & mask
+    let trace_id = bytebuf.view_inline(wire, 0, 16)
+    let span_id = bytebuf.view_inline(wire, 16, 24)
+    let flags = bytebuf.view_inline(wire, 24, 25)
+    "00-\(trace_id:x)-\(span_id:x)-\(flags:x)"
 }
 
 pub type Member: send {
@@ -164,8 +160,15 @@ pub fn parse_tracestate(header: String, profile: Profile) -> Result[TraceState, 
             return Error(TooManyMembers)
         }
         let mut end = start
-        while end < n && b[end] != b',' {
-            end += 1
+        if n - start < 16 {
+            while end < n && b[end] != b',' {
+                end += 1
+            }
+        } else {
+            end = match list.find_byte(b, start, n, b',') {
+                Some(i) => i,
+                None => n,
+            }
         }
         let mut first = start
         start = end + 1
@@ -179,8 +182,15 @@ pub fn parse_tracestate(header: String, profile: Profile) -> Result[TraceState, 
             continue
         }
         let mut eq = first
-        while eq < end && b[eq] != b'=' {
-            eq += 1
+        if end - first < 16 {
+            while eq < end && b[eq] != b'=' {
+                eq += 1
+            }
+        } else {
+            let Some(i) = list.find_byte(b, first, end, b'=') else {
+                return Error(InvalidKey)
+            }
+            eq = i
         }
         if eq == end || !valid_key(b, first, eq, profile) {
             return Error(InvalidKey)

@@ -41,15 +41,38 @@ fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
     let _ = bytebuf.append_inline(mut out, digits, first, 64)
 }
 
+fn write_pair(mut buf: Inline[u8, 30], at: u64, n: u64) noalloc {
+    buf[at] = b'0' + int.narrow(n / 10)
+    buf[at + 1] = b'0' + int.narrow(n % 10)
+}
+
 fn push_log_time(mut out: Bytes, unix_ns: u64) {
-    let stamp = option
-        .unwrap(std.time.from_unix(
-        int.narrow(unix_ns / 1000000000),
-        int.narrow(unix_ns % 1000000000),
-    ))
-    let mut formatted = string.with_capacity(30)
-    result.unwrap(std.time.push_rfc3339(mut formatted, stamp, 0, 9))
-    list.append(mut out, string.as_bytes(formatted))
+    let seconds = unix_ns / 1000000000
+    let date = option.unwrap(std.time.from_days(int.narrow(seconds / 86400)))
+    let year: u64 = int.widen(std.time.year(date))
+    let clock = seconds % 86400
+    let ns = unix_ns % 1000000000
+    let mut buf: Inline[u8, 30] = [0; 30]
+    write_pair(mut buf, 0, year / 100)
+    write_pair(mut buf, 2, year % 100)
+    buf[4] = b'-'
+    write_pair(mut buf, 5, int.widen(std.time.month(date)))
+    buf[7] = b'-'
+    write_pair(mut buf, 8, int.widen(std.time.day(date)))
+    buf[10] = b'T'
+    write_pair(mut buf, 11, clock / 3600)
+    buf[13] = b':'
+    write_pair(mut buf, 14, clock / 60 % 60)
+    buf[16] = b':'
+    write_pair(mut buf, 17, clock % 60)
+    buf[19] = b'.'
+    buf[20] = b'0' + int.narrow(ns / 100000000)
+    write_pair(mut buf, 21, ns / 1000000 % 100)
+    write_pair(mut buf, 23, ns / 10000 % 100)
+    write_pair(mut buf, 25, ns / 100 % 100)
+    write_pair(mut buf, 27, ns % 100)
+    buf[29] = b'Z'
+    list.append(mut out, bytebuf.view_inline(buf, 0, 30))
 }
 
 fn push_level(mut out: Bytes, level: telemetry.Level) {
@@ -115,14 +138,16 @@ fn push_log_value(mut out: Bytes, value: Value) {
 }
 
 fn push_log_fields(mut out: Bytes, mut fields: List[Attribute]) {
-    list.sort_stable(
-        mut fields,
-        fn(a: Attribute, b: Attribute) -> Order {
-            order.compare(a.key, b.key)
-        },
-    )
-    list.append(mut out, b",\"attributes\":{")
     let n = list.len(fields)
+    if n > 1 {
+        list.sort_stable(
+            mut fields,
+            fn(a: Attribute, b: Attribute) -> Order {
+                order.compare(a.key, b.key)
+            },
+        )
+    }
+    list.append(mut out, b",\"attributes\":{")
     let mut first = true
     for i in 0 .. n {
         let field = fields[i]
