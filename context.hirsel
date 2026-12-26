@@ -219,13 +219,22 @@ pub fn parse_tracestate(header: String, profile: Profile) -> Result[TraceState, 
 
 /// Preserve entry order and value text, omitting optional whitespace.
 pub fn format_tracestate(state: TraceState) -> String {
-    let mut out = string.new()
+    let mut n: u64 = 0
     for entry in state.entries {
-        if out != "" {
-            string.push(mut out, ",")
+        n += string.byte_len(entry.key) + string.byte_len(entry.value) + 2
+    }
+    if n == 0 {
+        return string.new()
+    }
+    let mut out = string.with_capacity(n - 1)
+    let mut first = true
+    for entry in state.entries {
+        if !first {
+            string.push_char(mut out, ',')
         }
+        first = false
         string.push(mut out, entry.key)
-        string.push(mut out, "=")
+        string.push_char(mut out, '=')
         string.push(mut out, entry.value)
     }
     take out
