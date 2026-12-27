@@ -32,4 +32,6 @@ jobs:
         hirsel.ai/trace@1/laws/traceparent_versions_and_flags
         hirsel.ai/trace@1/laws/tracestate_combined_header
         hirsel.ai/trace@1/laws/tracestate_key_profiles
+        hirsel.ai/trace@1/laws/log_time_matches_rfc3339
+        hirsel.ai/trace@1/laws/tracestate_delimiter_positions
       floors: '{".": 9}'
