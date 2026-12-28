@@ -63,19 +63,19 @@ fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
     let _ = bytebuf.append_inline(mut out, digits, first, 64)
 }
 
+// The eight hex digits of `n` in memory order.
+fn hex_word(n: u32) -> u64 noalloc {
+    let mut x: u64 = int.widen(int.swap_bytes(n))
+    x = (x | x << 16) & 0x0000ffff0000ffff
+    x = (x | x << 8) & 0x00ff00ff00ff00ff
+    x = (x >> 4 & 0x000f000f000f000f) | (x & 0x000f000f000f000f) << 8
+    let letters = (x + 0x0606060606060606) >> 4 & 0x0101010101010101
+    x + 0x3030303030303030 + letters * 39
+}
+
 fn push_hex64(mut out: Bytes, n: u64) {
-    let mut digits: Inline[u8, 16] = [b'0'; 16]
-    let mut v = n
-    let mut i = 16u64
-    while v != 0 {
-        i -= 1
-        let d: u8 = int.narrow(v & 15)
-        let letter = (d + 6) >> 4
-        digits[i] = b'0' + d + letter * (b'a' - b'0' - 10)
-        v >>= 4
-    }
-    list.reserve(mut out, 16)
-    let _ = bytebuf.append_inline(mut out, digits, 0, 16)
+    list.put_word_le(mut out, hex_word(int.truncate(n >> 32)))
+    list.put_word_le(mut out, hex_word(int.truncate(n)))
 }
 
 fn write_pair(mut buf: Inline[u8, 30], at: u64, n: u64) noalloc {
