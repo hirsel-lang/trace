@@ -165,10 +165,7 @@ pub fn parse_tracestate(header: String, profile: Profile) -> Result[TraceState, 
                 end += 1
             }
         } else {
-            end = match list.find_byte(b, start, n, b',') {
-                Some(i) => i,
-                None => n,
-            }
+            end = list.find_byte(b, start, n, b',') ?? n
         }
         let mut first = start
         start = end + 1

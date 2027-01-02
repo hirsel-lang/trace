@@ -5,7 +5,7 @@ dependency is toolchain std with `authority: []`. Supply the IDs, timestamps
 and output buffer. Your application decides how to write or transmit the bytes.
 
 ```sh
-hirsel add github:hirsel-lang/trace@main --as trace
+hirsel add hirsel.ai/trace@1 --as trace
 ```
 
 ## Continue a trace
@@ -57,8 +57,8 @@ For a severity threshold use `logger(unix_ns, mono_ns, Info)`, then
 `log(mut out, logger, later_mono_ns, level, context, message, fields)`.
 It returns false for filtered lines without touching the buffer or doing
 time arithmetic. Check `enabled` before building expensive fields.
-Monotonic readings before the anchor and timestamp overflow fail with
-`Overflow`. Clear the caller-owned buffer between writes to reuse storage.
+Monotonic readings before the anchor and timestamp overflow return false
+without touching the buffer. Clear the caller-owned buffer between writes to reuse storage.
 The caller handles partial writes and errors.
 
 ## Export through a bounded queue
@@ -77,4 +77,4 @@ wins. Strings use JSON escaping, integers keep full precision, nonfinite
 doubles become quoted names, and blobs use padded base64. Only supply
 values safe to disclose. Use `secret.render` for a redacted placeholder.
 
-Run `hirsel test . --all --locked --rerun` for the JSON contracts and W3C vectors.
+Run `hirsel test . --frozen --rerun` for the JSON contracts and W3C vectors.

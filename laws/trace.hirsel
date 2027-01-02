@@ -132,3 +132,23 @@ fn invalid_span() -> Result[(), ()] {
     assert(out == b"prefix")
     Ok(())
 }
+
+@test
+fn log_clock_boundaries() -> Result[(), ()] {
+    let lg = trace.logger(1000, 5000, Info)
+    let mut out: Bytes = b"keep"
+    // Monotonic reading before anchor must not trap and must leave out untouched.
+    assert(!trace.log(mut out, lg, 4999, Info, None, "early", list.new()))
+    assert(out == b"keep")
+    // Exact anchor reading succeeds.
+    assert(trace.log(mut out, lg, 5000, Info, None, "at-anchor", list.new()))
+    assert(list.len(out) > 4)
+    // Timestamp overflow past u64::MAX must not trap and must leave out untouched.
+    let near_max = trace.logger(18446744073709551610, 100, Info)
+    list.clear(mut out)
+    assert(trace.log(mut out, near_max, 105, Info, None, "max-exact", list.new()))
+    let before = list.len(out)
+    assert(!trace.log(mut out, near_max, 106, Info, None, "overflow", list.new()))
+    assert(list.len(out) == before)
+    Ok(())
+}

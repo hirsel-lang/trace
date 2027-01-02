@@ -34,21 +34,10 @@ fn level_rank(level: telemetry.Level) -> u8 noalloc {
 }
 
 fn push_u64_dec(mut out: Bytes, n: u64) {
-    if n < 10 {
-        list.push(mut out, b'0' + int.narrow(n))
-        return
+    if !std.int.push_u64(mut out, n) {
+        list.reserve(mut out, 20)
+        let _ = std.int.push_u64(mut out, n)
     }
-    let mut digits: Inline[u8, 20] = [0; 20]
-    let mut v = n
-    let mut i = 20u64
-    while v != 0 {
-        i -= 1
-        let q = v / 10
-        digits[i] = b'0' + int.narrow(v - q * 10)
-        v = q
-    }
-    list.reserve(mut out, 20 - i)
-    let _ = bytebuf.append_inline(mut out, digits, i, 20)
 }
 
 fn push_digits(mut out: Bytes, n: u64, radix: u32, width: u64) {
@@ -83,11 +72,6 @@ fn write_pair(mut buf: Inline[u8, 30], at: u64, n: u64) noalloc {
     buf[at + 1] = b'0' + int.narrow(n % 10)
 }
 
-fn write_pair64(mut buf: Inline[u8, 64], at: u64, n: u64) noalloc {
-    buf[at] = b'0' + int.narrow(n / 10)
-    buf[at + 1] = b'0' + int.narrow(n % 10)
-}
-
 fn push_log_time(mut out: Bytes, unix_ns: u64) {
     let seconds = unix_ns / 1000000000
     let date = option.unwrap(std.time.from_days(int.narrow(seconds / 86400)))
@@ -118,316 +102,24 @@ fn push_log_time(mut out: Bytes, unix_ns: u64) {
 }
 
 fn push_log_header(mut out: Bytes, unix_ns: u64, level: telemetry.Level) {
-    let seconds = unix_ns / 1000000000
-    let date = option.unwrap(std.time.from_days(int.narrow(seconds / 86400)))
-    let year: u64 = int.widen(std.time.year(date))
-    let clock = seconds % 86400
-    let ns = unix_ns % 1000000000
-    let mut hdr: Inline[u8, 64] = match level {
-        Debug => [
-            b'{',
-            b'"',
-            b't',
-            b'i',
-            b'm',
-            b'e',
-            b'"',
-            b':',
-            b'"',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'T',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b'.',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'Z',
-            b'"',
-            b',',
-            b'"',
-            b'l',
-            b'e',
-            b'v',
-            b'e',
-            b'l',
-            b'"',
-            b':',
-            b'"',
-            b'D',
-            b'E',
-            b'B',
-            b'U',
-            b'G',
-            b'"',
-            b',',
-            b'"',
-            b'm',
-            b's',
-            b'g',
-            b'"',
-            b':',
-            0,
-        ],
-        Info => [
-            b'{',
-            b'"',
-            b't',
-            b'i',
-            b'm',
-            b'e',
-            b'"',
-            b':',
-            b'"',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'T',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b'.',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'Z',
-            b'"',
-            b',',
-            b'"',
-            b'l',
-            b'e',
-            b'v',
-            b'e',
-            b'l',
-            b'"',
-            b':',
-            b'"',
-            b'I',
-            b'N',
-            b'F',
-            b'O',
-            b'"',
-            b',',
-            b'"',
-            b'm',
-            b's',
-            b'g',
-            b'"',
-            b':',
-            0,
-            0,
-        ],
-        Warn => [
-            b'{',
-            b'"',
-            b't',
-            b'i',
-            b'm',
-            b'e',
-            b'"',
-            b':',
-            b'"',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'T',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b'.',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'Z',
-            b'"',
-            b',',
-            b'"',
-            b'l',
-            b'e',
-            b'v',
-            b'e',
-            b'l',
-            b'"',
-            b':',
-            b'"',
-            b'W',
-            b'A',
-            b'R',
-            b'N',
-            b'"',
-            b',',
-            b'"',
-            b'm',
-            b's',
-            b'g',
-            b'"',
-            b':',
-            0,
-            0,
-        ],
-        Error => [
-            b'{',
-            b'"',
-            b't',
-            b'i',
-            b'm',
-            b'e',
-            b'"',
-            b':',
-            b'"',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'-',
-            b'0',
-            b'0',
-            b'T',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b':',
-            b'0',
-            b'0',
-            b'.',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'0',
-            b'Z',
-            b'"',
-            b',',
-            b'"',
-            b'l',
-            b'e',
-            b'v',
-            b'e',
-            b'l',
-            b'"',
-            b':',
-            b'"',
-            b'E',
-            b'R',
-            b'R',
-            b'O',
-            b'R',
-            b'"',
-            b',',
-            b'"',
-            b'm',
-            b's',
-            b'g',
-            b'"',
-            b':',
-            0,
-        ],
-    }
-    let hdr_len: u64 = match level {
-        Debug | Error => 63,
-        Info | Warn => 62,
-    }
-    write_pair64(mut hdr, 9, year / 100)
-    write_pair64(mut hdr, 11, year % 100)
-    write_pair64(mut hdr, 14, int.widen(std.time.month(date)))
-    write_pair64(mut hdr, 17, int.widen(std.time.day(date)))
-    write_pair64(mut hdr, 20, clock / 3600)
-    write_pair64(mut hdr, 23, clock / 60 % 60)
-    write_pair64(mut hdr, 26, clock % 60)
-    hdr[29] = b'0' + int.narrow(ns / 100000000)
-    write_pair64(mut hdr, 30, ns / 1000000 % 100)
-    write_pair64(mut hdr, 32, ns / 10000 % 100)
-    write_pair64(mut hdr, 34, ns / 100 % 100)
-    write_pair64(mut hdr, 36, ns % 100)
-    let _ = bytebuf.append_inline(mut out, hdr, 0, hdr_len)
+    list.append(mut out, b"{\"time\":\"")
+    push_log_time(mut out, unix_ns)
+    list.append(
+        mut out,
+        match level {
+            Debug => b"\",\"level\":\"DEBUG\",\"msg\":",
+            Info => b"\",\"level\":\"INFO\",\"msg\":",
+            Warn => b"\",\"level\":\"WARN\",\"msg\":",
+            Error => b"\",\"level\":\"ERROR\",\"msg\":",
+        },
+    )
 }
 
 fn push_log_int(mut out: Bytes, n: i64) {
-    if n >= 0 && n < 10 {
-        list.push(mut out, b'0' + int.narrow(n))
-        return
+    if !std.int.push_i64(mut out, n) {
+        list.reserve(mut out, 20)
+        let _ = std.int.push_i64(mut out, n)
     }
-    let mut digits: Inline[u8, 20] = [0; 20]
-    let mut v = int.unsigned_abs(n)
-    let mut i = 20u64
-    while v != 0 {
-        i -= 1
-        let q = v / 10
-        digits[i] = b'0' + int.narrow(v - q * 10)
-        v = q
-    }
-    if n < 0 {
-        i -= 1
-        digits[i] = b'-'
-    }
-    list.reserve(mut out, 20 - i)
-    let _ = bytebuf.append_inline(mut out, digits, i, 20)
 }
 
 fn push_log_value(mut out: Bytes, value: Value) {
@@ -659,8 +351,9 @@ pub fn encode_line(
     list.append(mut out, b"}\n")
 }
 
-/// Append an enabled line and report whether it was emitted. Filtered calls
-/// leave out untouched. An earlier monotonic reading or time overflow fails.
+/// Append an enabled line and report whether it was emitted. Filtered calls,
+/// earlier monotonic readings, and timestamp overflows leave out untouched and
+/// return false.
 pub fn log(
     mut out: Bytes,
     l: Logger,
@@ -673,6 +366,12 @@ pub fn log(
     if !enabled(l, level) {
         return false
     }
-    encode_line(mut out, l.unix_ns + (mono_ns - l.mono_ns), level, ctx, msg, take fields)
+    let Some(delta) = int.checked_sub(mono_ns, l.mono_ns) else {
+        return false
+    }
+    let Some(unix_ns) = int.checked_add(l.unix_ns, delta) else {
+        return false
+    }
+    encode_line(mut out, unix_ns, level, ctx, msg, take fields)
     true
 }

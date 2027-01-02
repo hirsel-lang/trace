@@ -34,4 +34,6 @@ jobs:
         hirsel.ai/trace@1/laws/tracestate_key_profiles
         hirsel.ai/trace@1/laws/log_time_matches_rfc3339
         hirsel.ai/trace@1/laws/tracestate_delimiter_positions
-      floors: '{".": 9}'
+        hirsel.ai/trace@1/laws/log_clock_boundaries
+        hirsel.ai/trace@1/laws/queue_boundaries
+      floors: '{".": 13}'

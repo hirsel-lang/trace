@@ -55,3 +55,27 @@ fn slow_and_cancelled_export_accounts_for_every_span() -> Result[(), ()] {
     assert(!trace.offer(mut q, line))
     Ok(())
 }
+
+@test
+fn queue_boundaries() -> Result[(), ()] {
+    let mut zero = trace.queue(0)
+    assert(trace.offer(mut zero, b""))
+    assert(!trace.offer(mut zero, b"a"))
+    assert(trace.dropped(zero) == 1)
+    assert(list.is_empty(trace.pending(zero)))
+    let mut q = trace.queue(8)
+    assert(trace.offer(mut q, b"abcd"))
+    assert(trace.offer(mut q, b"efgh"))
+    assert(!trace.offer(mut q, b"i"))
+    assert(trace.dropped(q) == 1)
+    assert(trace.pending(q) == b"abcdefgh")
+    trace.advance(mut q, 0)
+    assert(trace.pending(q) == b"abcdefgh")
+    trace.advance(mut q, 4)
+    assert(trace.pending(q) == b"efgh")
+    assert(trace.offer(mut q, b"ijkl"))
+    assert(trace.pending(q) == b"efghijkl")
+    trace.advance(mut q, 8)
+    assert(list.is_empty(trace.pending(q)))
+    Ok(())
+}
